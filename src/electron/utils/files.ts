@@ -1196,6 +1196,13 @@ function getFileParentFolderId(filePath: string) {
 
 // LOAD SHOWS
 
+// an ID cached under another name belongs to a copied file only while that other file still exists (otherwise the show was renamed)
+function isDuplicateShowId(id: string, name: string, cachedShows: TrimmedShows, newCachedShows: TrimmedShows, fileNames: Set<string>) {
+    if (newCachedShows[id]) return true
+    const cachedName = cachedShows[id]?.name
+    return cachedName !== undefined && cachedName !== name && fileNames.has(cachedName)
+}
+
 export function loadShows(returnShows = false, reCacheNames: string[] = []) {
     const showsPath = getDataFolderPath("shows")
 
@@ -1217,6 +1224,7 @@ export function loadShows(returnShows = false, reCacheNames: string[] = []) {
         .filter((name) => name.toLowerCase().endsWith(".show"))
         .map((name) => name.slice(0, -5)) // remove .show extension
         .filter((trimmedName) => trimmedName) // remove files with no name
+    const fileNames = new Set(filesInFolder)
 
     for (const name of filesInFolder) checkShow(name)
     function checkShow(name: string) {
@@ -1240,7 +1248,7 @@ export function loadShows(returnShows = false, reCacheNames: string[] = []) {
 
         let id = show[0]
         // handle duplicate IDs across different show files
-        if (!id || newCachedShows[id] || (cachedShows[id] && cachedShows[id].name !== name)) {
+        if (!id || isDuplicateShowId(id, name, cachedShows, newCachedShows, fileNames)) {
             id = uid()
             writeFile(showPath, JSON.stringify([id, show[1]]), id)
         }
@@ -1277,6 +1285,7 @@ export async function loadShowsAsync(returnShows = false, reCacheNames: string[]
         .filter((name) => name.toLowerCase().endsWith(".show"))
         .map((name) => name.slice(0, -5)) // remove .show extension
         .filter((trimmedName) => trimmedName) // remove files with no name
+    const fileNames = new Set(filesInFolder)
 
     const cachedShows = getStore("SHOWS") || {}
     const newCachedShows: TrimmedShows = {}
@@ -1322,7 +1331,7 @@ export async function loadShowsAsync(returnShows = false, reCacheNames: string[]
 
             let id = show[0]
             // handle duplicate IDs across different show files
-            if (!id || newCachedShows[id] || (cachedShows[id] && cachedShows[id].name !== name)) {
+            if (!id || isDuplicateShowId(id, name, cachedShows, newCachedShows, fileNames)) {
                 id = uid()
                 await writeFileAsync(showPath, JSON.stringify([id, show[1]]), id)
             }

@@ -3,7 +3,7 @@ import path from "path"
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
 import { _store, createStores } from "../data/store"
 import { compressToZip, decompressZipStream } from "../data/zip"
-import { getDataFolderPath, writeFileAsync } from "../utils/files"
+import { getDataFolderPath, loadShows, writeFileAsync } from "../utils/files"
 import { resetSyncManagerModule, setLocalFileModified, syncData } from "./syncManager"
 
 // 1. Host the temporary folder setup so it runs before imports are resolved
@@ -513,6 +513,57 @@ describe("syncManager tests", () => {
 
             const contentOnA = fs.readFileSync(path.join(showsDirA, "multi-show.show"), "utf8")
             expect(contentOnA).toContain("Multi Show Updated")
+        })
+
+        it("should keep a show's ID on the other device when the show is renamed", async () => {
+            const sync = () => syncData({ id: "churchApps", churchId: "test-church", teamId: "test-team", method: "merge" })
+            const switchTo = (deviceId: string) => {
+                h.currentMachineId = deviceId
+                resetSyncManagerModule()
+                createStores()
+                return getDataFolderPath("shows")
+            }
+
+            // 1. Device A creates a show, and both devices sync it
+            let showsDir = switchTo("device-A")
+            await writeFileAsync(path.join(showsDir, "Old Title.show"), JSON.stringify(["renamed-show-id", { name: "Old Title", slides: [], timestamps: { modified: 1000 } }]))
+            await sync()
+            switchTo("device-B")
+            await sync()
+            expect(_store.SHOWS?.store["renamed-show-id"]?.name).toBe("Old Title")
+
+            // 2. Device A renames the show (saving a rename updates the shows store too)
+            showsDir = switchTo("device-A")
+            const cached = _store.SHOWS!.store["renamed-show-id"]
+            _store.SHOWS!.set("renamed-show-id", { ...cached, name: "New Title" })
+            fs.rmSync(path.join(showsDir, "Old Title.show"))
+            await writeFileAsync(path.join(showsDir, "New Title.show"), JSON.stringify(["renamed-show-id", { name: "New Title", slides: [], timestamps: { modified: 5000 } }]))
+            await sync()
+            expect(JSON.parse(fs.readFileSync(path.join(showsDir, "New Title.show"), "utf8"))[0]).toBe("renamed-show-id")
+
+            // 3. Device B keeps the ID that projects refer to
+            showsDir = switchTo("device-B")
+            await sync()
+            expect(fs.existsSync(path.join(showsDir, "Old Title.show"))).toBe(false)
+            const [id] = JSON.parse(fs.readFileSync(path.join(showsDir, "New Title.show"), "utf8"))
+            expect(id).toBe("renamed-show-id")
+            expect(_store.SHOWS?.store["renamed-show-id"]?.name).toBe("New Title")
+        })
+
+        it("should still give a copied show file a new ID while the original exists", async () => {
+            const showsDir = getDataFolderPath("shows")
+            const show = (name: string) => JSON.stringify(["copied-show-id", { name, slides: [], timestamps: { modified: 1000 } }])
+            _store.SHOWS!.store = { "copied-show-id": { name: "Original" } } as any
+            await writeFileAsync(path.join(showsDir, "Original.show"), show("Original"))
+            await writeFileAsync(path.join(showsDir, "A copy.show"), show("Original"))
+
+            const shows = loadShows(true)
+            expect(shows["copied-show-id"]?.name).toBe("Original")
+            expect(
+                Object.values(shows)
+                    .map((s) => s.name)
+                    .sort()
+            ).toEqual(["A copy", "Original"])
         })
 
         it("should successfully sync projects (create, modify, delete) between Device A and Device B", async () => {
